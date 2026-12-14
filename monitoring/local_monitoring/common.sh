@@ -1271,8 +1271,9 @@ function remove_optional_cr_resource_blocks() {
 
 
 ###########################################
-# Patch a label into a deployment's pod template so that its pods carry the label
-# (labeling only the Deployment object does not propagate the label to pods).
+# Label a deployment and its pod template in a single patch request so that both
+# are applied atomically (labeling only the Deployment object does not propagate
+# the label to pods).
 # input: cli (kubectl|oc), deployment name, label (key=value), namespace
 ###########################################
 function label_deployment_pods() {
@@ -1284,8 +1285,8 @@ function label_deployment_pods() {
 	local value="${label#*=}"
 
 	${cli} patch deployment "${deployment}" -n "${namespace}" --type=merge \
-		-p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"${key}\":\"${value}\"}}}}}"
-	${cli} rollout status deployment/"${deployment}" -n "${namespace}" --timeout=300s
+		-p "{\"metadata\":{\"labels\":{\"${key}\":\"${value}\"}},\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"${key}\":\"${value}\"}}}}}" || return 1
+	${cli} rollout status deployment/"${deployment}" -n "${namespace}" --timeout=300s || return 1
 }
 
 ###########################################
@@ -1452,8 +1453,8 @@ function optimizer_demo_setup() {
 	if [[ ${CLUSTER_TYPE} == "minikube" ]] || [[ ${CLUSTER_TYPE} == "kind" ]]; then
 		echo -n "🔄 Adding ibm.runtimes.intelligence.monitoring=true label to sysbench deployment..." >> "${LOG_FILE}" 2>&1
 		# Label the deployment and patch its pod template so the pods get the label too
-		kubectl label deployment sysbench "${sysbench_label}" -n ${APP_NAMESPACE} --overwrite >> "${LOG_FILE}" 2>&1
 		label_deployment_pods kubectl sysbench "${sysbench_label}" ${APP_NAMESPACE} >> "${LOG_FILE}" 2>&1
+		check_err "ERROR: Failed to patch the ${sysbench_label} label onto sysbench pods or the rollout did not complete."
 		echo -n "🔄 Enabling kube state metrics labels..." >> "${LOG_FILE}" 2>&1
 		cd ${local_monitoring_dir}
 		./autotune/scripts/enable_kube_state_metrics_labels.sh >> "${LOG_FILE}" 2>&1
@@ -1461,8 +1462,8 @@ function optimizer_demo_setup() {
 	else
 		echo -n "🔄 Adding ibm.runtimes.intelligence.monitoring=true label to sysbench deployment..." >> "${LOG_FILE}" 2>&1
 		# Label the deployment and patch its pod template so the pods get the label too
-		oc label deployment sysbench "${sysbench_label}" -n ${APP_NAMESPACE} --overwrite >> "${LOG_FILE}" 2>&1
 		label_deployment_pods oc sysbench "${sysbench_label}" ${APP_NAMESPACE} >> "${LOG_FILE}" 2>&1
+		check_err "ERROR: Failed to patch the ${sysbench_label} label onto sysbench pods or the rollout did not complete."
 		echo "✅ Complete!" >> "${LOG_FILE}" 2>&1
 		echo -n "🔄 Enabling user workload monitoring..." >> "${LOG_FILE}" 2>&1
 		cd ${local_monitoring_dir}
@@ -1492,14 +1493,14 @@ function optimizer_demo_setup() {
 		if [[ ${CLUSTER_TYPE} == "minikube" ]] || [[ ${CLUSTER_TYPE} == "kind" ]]; then
 			echo -n "🔄 Adding ibm.runtimes.intelligence.monitoring=true label to TFB deployment..." >> "${LOG_FILE}" 2>&1
 			# Label the deployment and patch its pod template so the pods get the label too
-			kubectl label deployment tfb-qrh-sample "${tfb_label}" -n ${APP_NAMESPACE} --overwrite >> "${LOG_FILE}" 2>&1
 			label_deployment_pods kubectl tfb-qrh-sample "${tfb_label}" ${APP_NAMESPACE} >> "${LOG_FILE}" 2>&1
+			check_err "ERROR: Failed to patch the ${tfb_label} label onto tfb-qrh-sample pods or the rollout did not complete."
 			echo "✅ Complete!" >> "${LOG_FILE}" 2>&1
 		else
 			echo -n "🔄 Adding ibm.runtimes.intelligence.monitoring=true label to TFB deployment..." >> "${LOG_FILE}" 2>&1
 			# Label the deployment and patch its pod template so the pods get the label too
-			oc label deployment tfb-qrh-sample "${tfb_label}" -n ${APP_NAMESPACE} --overwrite >> "${LOG_FILE}" 2>&1
 			label_deployment_pods oc tfb-qrh-sample "${tfb_label}" ${APP_NAMESPACE} >> "${LOG_FILE}" 2>&1
+			check_err "ERROR: Failed to patch the ${tfb_label} label onto tfb-qrh-sample pods or the rollout did not complete."
 			echo "✅ Complete!" >> "${LOG_FILE}" 2>&1
 		fi
 		echo "" >> "${LOG_FILE}" 2>&1
