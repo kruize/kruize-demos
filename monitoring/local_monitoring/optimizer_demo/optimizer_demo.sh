@@ -63,7 +63,7 @@ export start_demo=1
 export skip_app=0
 export APP_NAMESPACE="default"
 export KRUIZE_OPERATOR_IMAGE=""
-export KRUIZE_OPTIMIZER_IMAGE="quay.io/kusumach/kruize-optimizer:0.0.3-rc1"
+export KRUIZE_OPTIMIZER_IMAGE="quay.io/kruize/kruize-optimizer:0.0.1"
 
 # Pre-process long options before passing to getopts
 args=()
