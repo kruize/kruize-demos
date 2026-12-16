@@ -122,6 +122,34 @@ exp_input_schema = {
         "properties": {
           "threshold": {
             "type": "string"
+          },
+          "term_settings": {
+            "type": "object",
+            "properties": {
+              "terms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "terms"
+            ]
+          },
+          "model_settings": {
+            "type": "object",
+            "properties": {
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "models"
+            ]
           }
         },
         "required": [
@@ -174,10 +202,14 @@ def validate_exp_input_json_values(exp):
         for obj in obj_arr:
             if obj == key:
                 for subkey in exp[key].keys():
+                    subval = exp[key][subkey]
+                    # Nested settings (term_settings / model_settings) are schema-validated
+                    if isinstance(subval, (dict, list)):
+                        continue
                     # Check if any of the key is empty or null
-                    if not (str(exp[key][subkey]) and str(exp[key][subkey]).strip()):
+                    if not (str(subval) and str(subval).strip()):
                         validationErrorMsg = ",".join([validationErrorMsg, "Parameters" + VALUE_MISSING])
-                    elif str(subkey) == "direction" and str(exp[key][subkey]) not in DIRECTIONS_SUPPORTED:
+                    elif str(subkey) == "direction" and str(subval) not in DIRECTIONS_SUPPORTED:
                         validationErrorMsg = ",".join([validationErrorMsg, DIRECTION_NOT_SUPPORTED])
 
     return validationErrorMsg.lstrip(',')
