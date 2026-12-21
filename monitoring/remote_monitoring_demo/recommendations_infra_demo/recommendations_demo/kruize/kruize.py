@@ -30,6 +30,14 @@ USE_NEW_API = os.getenv('USE_NEW_RECOMMENDATION_API', 'false').lower() == 'true'
 
 def form_kruize_url(cluster_type):
     global URL
+    # Allow override for docker-driver-on-mac (NodePort not reachable from host;
+    # use kubectl port-forward and export KRUIZE_URL=http://127.0.0.1:8080).
+    override = os.getenv("KRUIZE_URL", "").strip()
+    if override:
+        URL = override.rstrip("/")
+        print("\nKRUIZE AUTOTUNE URL = ", URL)
+        return URL
+
     if (cluster_type == "minikube"):
         port = subprocess.run(['kubectl -n monitoring get svc kruize --no-headers -o=custom-columns=PORT:.spec.ports[*].nodePort'], shell=True, stdout=subprocess.PIPE)
 
@@ -80,6 +88,9 @@ def create_experiment(input_json_file):
         url = URL + "/createExperiment"
         response = requests.post(url, json=input_json)
         print("URL = ", url, "   Response status code = ", response.status_code)
+        if not response.ok:
+            print(response.text)
+        return response
 
 # Description: This function validates the result json and posts the experiment results using updateResults API to Kruize
 # Input Parameters: resource usage metrics json
@@ -136,7 +147,9 @@ def create_performance_profile(perf_profile_json_file):
     url = URL + "/createPerformanceProfile"
     response = requests.post(url, json=perf_profile_json)
     print("URL = ", url , "   Response status code = ", response.status_code)
-    #print(response.text)
+    # 201 = created, 409 = already exists — both OK for demo re-runs
+    if response.status_code not in (201, 409) and not response.ok:
+        print(response.text)
     return response
 
 def list_experiments(rm=False):

@@ -81,6 +81,16 @@ def match_experiments(listexperimentsjson,inputcsv):
             if experiments == counter:
                print("The experiment is not matching with any existing ones.")
 
+def _parse_csv_list(value):
+    """Parse an optional CSV cell into a list of non-empty strings (comma-separated)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in ("none", "null", "nan"):
+        return None
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
 def create_expjson(filename, exp_type=None):
     if exp_type == "namespace":
         with open("./recommendations_demo/json_files/create_namespace_exp_template.json", 'r') as jsonfile:
@@ -88,6 +98,9 @@ def create_expjson(filename, exp_type=None):
     else:
         with open("./recommendations_demo/json_files/create_exp_template.json", 'r') as jsonfile:
             data = json.load(jsonfile)
+
+    terms = None
+    models = None
 
     with open(filename, 'r') as csvfile:
         reader = csv.DictReader(csvfile)
@@ -104,7 +117,7 @@ def create_expjson(filename, exp_type=None):
             k8_object_name = "tfb-qrh-sample-0"
             namespace = "tfb-perf"
             cluster_name = "e23-alias"
-	
+
             for col in columns_tocheck:
                 if col not in row:
                     if col == "image_name":
@@ -119,6 +132,11 @@ def create_expjson(filename, exp_type=None):
                         row[col] = namespace
                     elif col == "cluster_name":
                         row[col] = cluster_name
+
+            # Optional term/model settings for flex + stability (and other) fixtures.
+            # Expected CSV cells: comma-separated values, e.g. terms=flex or terms=flex,short
+            terms = _parse_csv_list(row.get("terms"))
+            models = _parse_csv_list(row.get("models"))
 
             if exp_type == "namespace":
                 replacements = {
@@ -143,6 +161,14 @@ def create_expjson(filename, exp_type=None):
             json_str = json.dumps(obj)
             json_str = json_str.replace(key, value)
             obj.update(json.loads(json_str))
+
+    # Inject optional term_settings / model_settings into recommendation_settings
+    for obj in data:
+        reco_settings = obj.setdefault("recommendation_settings", {})
+        if terms:
+            reco_settings["term_settings"] = {"terms": terms}
+        if models:
+            reco_settings["model_settings"] = {"models": models}
 
     newdata = json.dumps(data)
     with open("./recommendations_demo/json_files/create_exp.json", 'w') as file:
