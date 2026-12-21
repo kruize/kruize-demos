@@ -27,6 +27,80 @@ import shutil
 import subprocess
 import math
 
+# Flex / stability CSV columns (same naming pattern as cost/performance × short/medium/long)
+_FLEX_STABILITY_RESOURCE_COLS = [
+    "cpu_requests", "memory_requests", "cpu_limits", "memory_limits",
+]
+_FLEX_STABILITY_ENGINES = ("cost", "performance", "stability")
+_FLEX_STABILITY_TERMS = ("short_term", "medium_term", "long_term", "flex_term")
+
+
+def _iter_recommendation_engines(data):
+    """Yield (term_name, engine_name) pairs found under recommendation_terms."""
+    if not data:
+        return
+    experiments = data if isinstance(data, list) else [data]
+    for exp in experiments:
+        for kobj in exp.get("kubernetes_objects", []) or []:
+            containers = kobj.get("containers")
+            if isinstance(containers, dict):
+                container_iter = containers.values()
+            elif isinstance(containers, list):
+                container_iter = containers
+            else:
+                container_iter = []
+
+            namespaces = kobj.get("namespaces")
+            if isinstance(namespaces, dict):
+                namespace_iter = namespaces.values()
+            elif isinstance(namespaces, list):
+                namespace_iter = namespaces
+            else:
+                namespace_iter = []
+
+            for entity in list(container_iter) + list(namespace_iter):
+                if not isinstance(entity, dict):
+                    continue
+                reco = entity.get("recommendations") or {}
+                for ts_data in (reco.get("data") or {}).values():
+                    if not isinstance(ts_data, dict):
+                        continue
+                    for term_name, term_data in (ts_data.get("recommendation_terms") or {}).items():
+                        if not isinstance(term_data, dict):
+                            continue
+                        engines = term_data.get("recommendation_engines") or {}
+                        for engine_name in engines:
+                            yield term_name, engine_name
+
+
+def _flex_stability_fieldnames(data):
+    """
+    Build extra CSV columns for flex_term / stability (and mixed cost|performance under flex_term)
+    only when those keys appear in the recommendation JSON. Keeps existing goldens unchanged.
+    """
+    pairs = set(_iter_recommendation_engines(data))
+    if not pairs:
+        return []
+
+    needs_flex_or_stability = any(
+        term == "flex_term" or engine == "stability"
+        for term, engine in pairs
+    )
+    if not needs_flex_or_stability:
+        return []
+
+    extra = []
+    for engine, term in (
+        (e, t) for e in _FLEX_STABILITY_ENGINES for t in _FLEX_STABILITY_TERMS
+        if (t, e) in pairs and (t == "flex_term" or e == "stability")
+    ):
+        for resource_col in _FLEX_STABILITY_RESOURCE_COLS:
+            extra.append(f"{engine}_{term}_{resource_col}")
+        for resource_col in _FLEX_STABILITY_RESOURCE_COLS:
+            extra.append(f"{engine}_{term}_{resource_col}_variation")
+    return extra
+
+
 # Validate the recommendations generated to the csv created by scripts(which contains the recommendation logic)
 #TODO: Deprecated: Need to remove this in the future
 def validate_recomm(filename):
@@ -712,7 +786,9 @@ def getNamespaceExperimentMetrics(filename):
     else:
         with open('experimentMetrics_temp.csv', 'w', newline='') as f:
             fieldnames = ['experiment_name', 'namespace', 'timezone', 'namespaceCpuRequest_sum', 'namespaceCpuLimit_sum', 'namespaceMemoryRequest_sum', 'namespaceMemoryLimit_sum', 'namespaceCpuUsage_avg', 'namespaceCpuUsage_min', 'namespaceCpuUsage_max',  'namespaceCpuThrottle_avg', 'namespaceCpuThrottle_min', 'namespaceCpuThrottle_max', 'namespaceMemoryRSS_avg',  'namespaceMemoryRSS_min', 'namespaceMemoryRSS_max', 'namespaceMemoryUsage_avg',  'namespaceMemoryUsage_min', 'namespaceMemoryUsage_max', 'cost_short_term_cpu_requests', 'cost_short_term_memory_requests', 'cost_short_term_cpu_limits', 'cost_short_term_memory_limits', 'cost_medium_term_cpu_requests', 'cost_medium_term_memory_requests', 'cost_medium_term_cpu_limits', 'cost_medium_term_memory_limits', 'cost_long_term_cpu_requests', 'cost_long_term_memory_requests', 'cost_long_term_cpu_limits', 'cost_long_term_memory_limits', 'cost_short_term_cpu_requests_variation', 'cost_short_term_memory_requests_variation', 'cost_short_term_cpu_limits_variation', 'cost_short_term_memory_limits_variation', 'cost_medium_term_cpu_requests_variation' , 'cost_medium_term_memory_requests_variation', 'cost_medium_term_cpu_limits_variation' , 'cost_medium_term_memory_limits_variation', 'cost_long_term_cpu_requests_variation' , 'cost_long_term_memory_requests_variation', 'cost_long_term_cpu_limits_variation' , 'cost_long_term_memory_limits_variation', 'performance_short_term_cpu_requests', 'performance_short_term_memory_requests', 'performance_short_term_cpu_limits', 'performance_short_term_memory_limits', 'performance_medium_term_cpu_requests', 'performance_medium_term_memory_requests', 'performance_medium_term_cpu_limits', 'performance_medium_term_memory_limits', 'performance_long_term_cpu_requests', 'performance_long_term_memory_requests', 'performance_long_term_cpu_limits', 'performance_long_term_memory_limits', 'performance_short_term_cpu_requests_variation', 'performance_short_term_memory_requests_variation', 'performance_short_term_cpu_limits_variation', 'performance_short_term_memory_limits_variation', 'performance_medium_term_cpu_requests_variation' , 'performance_medium_term_memory_requests_variation', 'performance_medium_term_cpu_limits_variation' , 'performance_medium_term_memory_limits_variation', 'performance_long_term_cpu_requests_variation' , 'performance_long_term_memory_requests_variation', 'performance_long_term_cpu_limits_variation' , 'performance_long_term_memory_limits_variation', 'namespaceCpuUsage_format', 'namespaceMemoryUsage_format']
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            # Conditionally add flex/stability columns when present in the response
+            fieldnames = fieldnames + _flex_stability_fieldnames(data)
+            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
             writer.writeheader()
 
             datadict = data[0]
@@ -877,7 +953,10 @@ def getExperimentMetrics(filename):
             if containsAcceleratordata:
                 fieldnames.extend(accelerator_fields)
 
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            # Conditionally add flex/stability columns when present in the response
+            fieldnames = fieldnames + _flex_stability_fieldnames(data)
+
+            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
             writer.writeheader()
 
 
@@ -999,8 +1078,10 @@ def get_recommondations(filename):
     else:
         with open('experimentRecommendations_temp.csv', 'w', newline='') as f:
             fieldnames = ['experiment_name', 'cluster_name', 'namespace', 'type', 'name', 'container_name', 'timezone', 'cost_short_term_cpu_requests', 'cost_short_term_memory_requests', 'cost_short_term_cpu_limits', 'cost_short_term_memory_limits', 'cost_medium_term_cpu_requests', 'cost_medium_term_memory_requests', 'cost_medium_term_cpu_limits', 'cost_medium_term_memory_limits', 'cost_long_term_cpu_requests', 'cost_long_term_memory_requests', 'cost_long_term_cpu_limits', 'cost_long_term_memory_limits', 'cost_short_term_cpu_requests_variation', 'cost_short_term_memory_requests_variation', 'cost_short_term_cpu_limits_variation', 'cost_short_term_memory_limits_variation', 'cost_medium_term_cpu_requests_variation' , 'cost_medium_term_memory_requests_variation', 'cost_medium_term_cpu_limits_variation' , 'cost_medium_term_memory_limits_variation', 'cost_long_term_cpu_requests_variation' , 'cost_long_term_memory_requests_variation', 'cost_long_term_cpu_limits_variation' , 'cost_long_term_memory_limits_variation', 'performance_short_term_cpu_requests', 'performance_short_term_memory_requests', 'performance_short_term_cpu_limits', 'performance_short_term_memory_limits', 'performance_medium_term_cpu_requests', 'performance_medium_term_memory_requests', 'performance_medium_term_cpu_limits', 'performance_medium_term_memory_limits', 'performance_long_term_cpu_requests', 'performance_long_term_memory_requests', 'performance_long_term_cpu_limits', 'performance_long_term_memory_limits', 'performance_short_term_cpu_requests_variation', 'performance_short_term_memory_requests_variation', 'performance_short_term_cpu_limits_variation', 'performance_short_term_memory_limits_variation', 'performance_medium_term_cpu_requests_variation' , 'performance_medium_term_memory_requests_variation', 'performance_medium_term_cpu_limits_variation' , 'performance_medium_term_memory_limits_variation', 'performance_long_term_cpu_requests_variation' , 'performance_long_term_memory_requests_variation', 'performance_long_term_cpu_limits_variation' , 'performance_long_term_memory_limits_variation', 'cost_short_term_cpu_requests_format', 'cost_short_term_memory_requests_format', 'cost_short_term_cpu_limits_format', 'cost_short_term_memory_limits_format', 'cost_medium_term_cpu_requests_format' , 'cost_medium_term_memory_requests_format', 'cost_medium_term_cpu_limits_format' , 'cost_medium_term_memory_limits_format', 'cost_long_term_cpu_requests_format' , 'cost_long_term_memory_requests_format', 'cost_long_term_cpu_limits_format' , 'cost_long_term_memory_limits_format' ]
+            # Conditionally add flex/stability columns when present in the response
+            fieldnames = fieldnames + _flex_stability_fieldnames(data)
 
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
             writer.writeheader()
             experiment_name = ""
             datadict = data[0]

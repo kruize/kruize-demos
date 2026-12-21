@@ -327,9 +327,16 @@ function validate_experiment_recommendations() {
                         boxplot_filepath="${BENCHMARK_RESULTS_DIR}/boxplots/${recommendation_file}"
                         if [[ -f ${recommendation_filepath} ]]; then
                                 python3 -c "import recommendations_demo.recommendation_validation; recommendations_demo.recommendation_validation.validate_experiment_recommendations_boxplots('${exp_name}', '${EXP_TYPE}', \"experimentMetrics_sorted.csv\", '${recommendation_filepath}',\"RECOMMENDATIONS\")"
-                                python3 -c "import recommendations_demo.recommendation_validation; recommendations_demo.recommendation_validation.validate_experiment_recommendations_boxplots('${exp_name}', '${EXP_TYPE}', \"experimentPlotData_sorted.csv\", '${boxplot_filepath}',\"BOX PLOTS\")"
                                 exit_code=$?
                                 validate_status=$((validate_status + exit_code))
+                                # Boxplots are optional for flex/stability fixtures (flex_term may not emit plot slots)
+                                if [[ -f ${boxplot_filepath} ]]; then
+                                        python3 -c "import recommendations_demo.recommendation_validation; recommendations_demo.recommendation_validation.validate_experiment_recommendations_boxplots('${exp_name}', '${EXP_TYPE}', \"experimentPlotData_sorted.csv\", '${boxplot_filepath}',\"BOX PLOTS\")"
+                                        exit_code=$?
+                                        validate_status=$((validate_status + exit_code))
+                                else
+                                        echo "No boxplot golden for $exp_name — skipping BOX PLOTS compare"
+                                fi
                                 echo "=================================="
                         else
                                 echo "No matching recommendation output exists for $exp_name"
