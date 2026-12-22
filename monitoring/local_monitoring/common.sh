@@ -774,16 +774,24 @@ function operator_setup() {
 	echo "🔄 Waiting for kruize operator to be ready"
 	kubectl wait --for=condition=Available deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE --timeout=300s
 
+	OPERATOR_ENV_ARGS=()
 	if [ -n "${KRUIZE_DOCKER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)autotune_image:.*#\1autotune_image: "'"${KRUIZE_DOCKER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("AUTOTUNE_IMAGE=${KRUIZE_DOCKER_IMAGE}")
 	fi
 
 	if [ -n "${KRUIZE_UI_DOCKER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)autotune_ui_image:.*#\1autotune_ui_image: "'"${KRUIZE_UI_DOCKER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("AUTOTUNE_UI_IMAGE=${KRUIZE_UI_DOCKER_IMAGE}")
 	fi
 
 	if [ -n "${KRUIZE_OPTIMIZER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)optimizer_image:.*#\1optimizer_image: "'"${KRUIZE_OPTIMIZER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("OPTIMIZER_IMAGE=${KRUIZE_OPTIMIZER_IMAGE}")
+	fi
+
+	if [ ${#OPERATOR_ENV_ARGS[@]} -gt 0 ]; then
+		echo "🔄 Overriding operator image environment variables: ${OPERATOR_ENV_ARGS[*]}"
+		kubectl set env deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE "${OPERATOR_ENV_ARGS[@]}"
+		echo "🔄 Waiting for kruize operator rollout after env update"
+		kubectl rollout status deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE --timeout=300s
 	fi
 
 	sed -i -E 's#^([[:space:]]*)cluster_type:.*#\1cluster_type: "'"${CLUSTER_TYPE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
