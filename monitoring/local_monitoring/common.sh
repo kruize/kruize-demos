@@ -737,23 +737,24 @@ function kruize_local_demo_setup() {
 
 #setup the operator and deploy it
 function operator_setup() {
-#      	clone_repos kruize-operator
-  git clone -b mvp_demo https://github.com/kruize/kruize-operator.git
+#	clone_repos kruize-operator
+	git clone -b mvp_demo https://github.com/kruize/kruize-operator.git
 
 	echo "🔄 Checking for existence of $NAMESPACE namespace"
 
-    	if kubectl get ns $NAMESPACE >/dev/null 2>&1; then
-          	echo "Namespace ${NAMESPACE} exists"
-    	else
-      		echo "Namespace ${NAMESPACE} does not exist"
-      		kubectl create ns $NAMESPACE
-      		check_err "ERROR: Failed to create $NAMESPACE namespace"
-    	fi
+	if kubectl get ns $NAMESPACE >/dev/null 2>&1; then
+		echo "Namespace ${NAMESPACE} exists"
+	else
+		echo "Namespace ${NAMESPACE} does not exist"
+		kubectl create ns $NAMESPACE
+		check_err "ERROR: Failed to create $NAMESPACE namespace"
+	fi
 
-    	echo
-    	echo "🔄 Installing CRDs"
-    	pushd kruize-operator  # Use pushd instead of cd
-    	make install
+	echo
+	echo "🔄 Installing CRDs"
+	pushd kruize-operator  # Use pushd instead of cd
+	make install
+	check_err "ERROR: Failed to install CRDs"
 
 	KRUIZE_OPERATOR_VERSION=$(grep '^VERSION' "Makefile" | awk '{print $NF}')
 
@@ -761,29 +762,42 @@ function operator_setup() {
 		KRUIZE_OPERATOR_IMAGE=${KRUIZE_OPERATOR_DOCKER_REPO}:${KRUIZE_OPERATOR_VERSION}
 	fi
 
-    	echo
-    	echo "🔄 Deploying kruize operator image: $KRUIZE_OPERATOR_IMAGE"
-    	if [ "${CLUSTER_TYPE}" == "minikube" ] || [ "${CLUSTER_TYPE}" == "kind" ]; then
-    		make deploy IMG=${KRUIZE_OPERATOR_IMAGE} OVERLAY=local
-    	else
-    		make deploy IMG=${KRUIZE_OPERATOR_IMAGE}
-    	fi
-    	popd  # Return to original directory
+	echo
+	echo "🔄 Deploying kruize operator image: $KRUIZE_OPERATOR_IMAGE"
+	if [ "${CLUSTER_TYPE}" == "minikube" ] || [ "${CLUSTER_TYPE}" == "kind" ]; then
+		make deploy IMG=${KRUIZE_OPERATOR_IMAGE} OVERLAY=local
+	else
+		make deploy IMG=${KRUIZE_OPERATOR_IMAGE}
+	fi
+	check_err "ERROR: Failed to deploy kruize operator"
+	popd  # Return to original directory
 
 	echo
 	echo "🔄 Waiting for kruize operator to be ready"
 	kubectl wait --for=condition=Available deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE --timeout=300s
+	check_err "ERROR: Kruize operator deployment $OPERATOR_DEPLOYMENT_NAME is not available"
 
+	OPERATOR_ENV_ARGS=()
 	if [ -n "${KRUIZE_DOCKER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)autotune_image:.*#\1autotune_image: "'"${KRUIZE_DOCKER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("AUTOTUNE_IMAGE=${KRUIZE_DOCKER_IMAGE}")
 	fi
 
 	if [ -n "${KRUIZE_UI_DOCKER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)autotune_ui_image:.*#\1autotune_ui_image: "'"${KRUIZE_UI_DOCKER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("AUTOTUNE_UI_IMAGE=${KRUIZE_UI_DOCKER_IMAGE}")
 	fi
 
 	if [ -n "${KRUIZE_OPTIMIZER_IMAGE}" ]; then
-		sed -i -E 's#^([[:space:]]*)optimizer_image:.*#\1optimizer_image: "'"${KRUIZE_OPTIMIZER_IMAGE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
+		OPERATOR_ENV_ARGS+=("OPTIMIZER_IMAGE=${KRUIZE_OPTIMIZER_IMAGE}")
+	fi
+
+	if [ ${#OPERATOR_ENV_ARGS[@]} -gt 0 ]; then
+		echo "🔄 Overriding operator image environment variables: ${OPERATOR_ENV_ARGS[*]}"
+		kubectl set env deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE "${OPERATOR_ENV_ARGS[@]}"
+		check_err "ERROR: Failed to update environment variables on $OPERATOR_DEPLOYMENT_NAME deployment"
+
+		echo "🔄 Waiting for kruize operator rollout after env update"
+		kubectl rollout status deployment/$OPERATOR_DEPLOYMENT_NAME -n $NAMESPACE --timeout=300s
+		check_err "ERROR: Failed waiting for $OPERATOR_DEPLOYMENT_NAME rollout after environment update"
 	fi
 
 	sed -i -E 's#^([[:space:]]*)cluster_type:.*#\1cluster_type: "'"${CLUSTER_TYPE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
@@ -791,17 +805,18 @@ function operator_setup() {
 	sed -i -E 's#^([[:space:]]*)namespace:.*#\1namespace: "'"${NAMESPACE}"'"#' "./kruize-operator/config/samples/v1alpha1_kruize.yaml"
 
 	if [[ ${CLUSTER_TYPE} == "openshift" && ${demo} == "bulk" ]]; then
-	  # Patch the CR resources before deployment for openshift bulk demo
-	  kruize_local_operator_bulk_demo_patch
+		# Patch the CR resources before deployment for openshift bulk demo
+		kruize_local_operator_bulk_demo_patch
 	elif [[ ${CLUSTER_TYPE} == "minikube" || ${CLUSTER_TYPE} == "kind"  ]]; then
-	  # Remove optional resource config before deployment for minikube/kind demo
-	  remove_optional_cr_resource_blocks
+		# Remove optional resource config before deployment for minikube/kind demo
+		remove_optional_cr_resource_blocks
 	fi
 
 	echo
 	echo "📄 Applying Kruize resource..."
 	pwd
 	kubectl apply -f ./kruize-operator/config/samples/v1alpha1_kruize.yaml -n $NAMESPACE
+	check_err "ERROR: Failed to apply Kruize resource"
 
 	sleep 10
 
